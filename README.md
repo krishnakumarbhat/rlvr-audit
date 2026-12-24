@@ -51,10 +51,34 @@ CSV with a `prompt_id,rewards` column layout is accepted too.
 | `STARVED` | Group success fraction ≈ 0 — nothing to learn from (Thm 1, left endpoint) |
 | `SATURATED` | Group success fraction ≈ 1 — recovery re-collapsed (Thm 4, right endpoint) |
 | `PSEUDO_SIGNAL` | Interior-looking variance with no cause alignment — verifier noise masquerade (C18) |
-| `DEPENDENCE_DEAD` | Duplicated/shared rollouts killed variance at healthy difficulty (C19) |
+| `DEPENDENCE_DEAD` | Duplicated/shared rollouts killed variance at healthy difficulty (C19): repeated hashes, or far more zero-variance groups than independent rollouts would give |
 | `SOFT_PLATEAU` | Atom-free soft scores hide a cliff (C21) |
-| `CROSS_PROMPT_MISGROUP` | Batches mix prompts, faking variance (C22) |
-| `WINDOW_TAX_HEAVY` | Window-estimator detection tax dominates (C7) |
+| `CROSS_PROMPT_MISGROUP` | More than half of the groups mix prompts, faking variance (C22); needs `prompt_hashes`, one per rollout |
+| `WINDOW_TAX_HEAVY` | Window-estimator detection tax dominates (C7); only through `classify_group(t6_tax=...)`, never set by `inspect` |
+
+### How dead groups are found without hashes
+
+Independent rollouts with success rate p give a zero-variance group with
+probability D(p) = p^G + (1-p)^G. The audit counts the zero-variance groups and
+computes the probability of seeing at least that many (`dead_group_excess_p`).
+Below 0.001 the verdict is `DEPENDENCE_DEAD`. A success rate that moved from 0
+to 1 inside one log gives the same picture, so look at the order of the groups
+too.
+
+On simulated logs (p = 0.5, G = 8, 1,000 logs per row):
+
+| Rollouts copied in | Groups per prompt | Flagged, 0.1.0 | Flagged, 0.1.1 |
+|---|---:|---:|---:|
+| 60 % of the groups | 4 | 0 % | 51 % |
+| 60 % of the groups | 16 | 0 % | 99.7 % |
+| all groups | 4 | 0 % | 87 % |
+| all groups | 16 | 0 % | 99.8 % |
+
+Independent rollouts (p from 0.3 to 0.9, 1 to 64 groups) were never flagged in
+24,000 logs. With four groups or fewer, a missing flag proves little.
+
+Rewards must lie in [0, 1], and the number of rewards per prompt must be a
+multiple of the group size (`--G`, default 8).
 
 The portfolio report also emits the **Learnability Index**
 `LI = mean_p E[σ_G](p̂)` (0 = dead, ≈0.46 = peak at G=8), the fraction of

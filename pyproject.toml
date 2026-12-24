@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rlvr-audit"
-version = "0.1.0"
+version = "0.1.1"
 description = "Diagnostic CLI for detecting advantage collapse, zero-variance prompts, and normalizer transport issues in Group-Relative RLVR."
 readme = "README.md"
 requires-python = ">=3.9"

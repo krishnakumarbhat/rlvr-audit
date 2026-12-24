@@ -78,22 +78,23 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     if not records:
         print(json.dumps({"error": "no records found", "file": args.file}))
         return 1
-    report = audit_portfolio(records, G=args.G)
-    # Collapse summary over the pooled reward block.
     try:
-        pooled = np.concatenate(
-            [np.asarray(r["rewards"]).reshape(-1, args.G) for r in records]
-        )
-        report["advantage_collapse"] = advantage_collapse_metrics(pooled)
-        report["zero_variance_group_rows"] = zero_variance_group_ids(pooled)[:50]
-        report["n_zero_variance_groups_truncated"] = len(zero_variance_group_ids(pooled)) > 50
-    except ValueError:
-        pass
+        report = audit_portfolio(records, G=args.G)
+    except ValueError as error:
+        print(json.dumps({"error": str(error), "file": args.file}))
+        return 1
+    # Collapse summary over the pooled reward block.
+    pooled = np.concatenate([np.asarray(r["rewards"], dtype=float).reshape(-1, args.G) for r in records])
+    dead = zero_variance_group_ids(pooled)
+    report["advantage_collapse"] = advantage_collapse_metrics(pooled)
+    report["zero_variance_group_rows"] = dead[:50]
+    report["n_zero_variance_groups_truncated"] = len(dead) > 50
     if args.format == "text":
         print(f"rlvr-audit portfolio: {report['n_prompts']} prompts, G={report['G']}")
         print(f"  learnability_index : {report['learnability_index']}")
         print(f"  aggregate_p_hat    : {report['aggregate_p_hat']}")
         print(f"  frac_endpoint      : {report['frac_endpoint_prompts']}")
+        print(f"  dead groups        : {len(dead)} of {len(pooled)} have zero variance")
         print(f"  verdicts           : {json.dumps(report['verdict_histogram'])}")
         if report["anomaly_prompt_ids"]:
             print(f"  anomalies          : {report['anomaly_prompt_ids']}")
