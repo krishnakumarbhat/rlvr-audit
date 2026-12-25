@@ -211,6 +211,14 @@ def screen(job, model, tok, dev):
     return pools
 
 
+def check_pools(pools):
+    """Too easy or too hard prompts give groups without variance everywhere; then no judge can be tested."""
+    mid, hard = (sum(pools[k]) / len(pools[k]) for k in ("mid_rate", "hard_rate"))
+    print(f"success rate of the untrained model: normal prompts {mid:.2f}, hard prompts {hard:.2f}", flush=True)
+    if not (0.3 <= mid <= 0.7 and 0.02 <= hard <= 0.3):
+        raise SystemExit("the prompts do not fit this model: change the task in the protocol first, before any scored run")
+
+
 def load(job, dev):
     if job.get("smoke"):
         import toy
@@ -244,6 +252,7 @@ def main(job):
             raise SystemExit("no prompts from the other process")
         pause.wait(1)
     pools = json.loads(pools_file.read_text())
+    check_pools(pools)
     for cond, seed in job["runs"]:
         name = hmac.new(job["salt"].encode(), f"{cond}/{seed}".encode(), hashlib.sha256).hexdigest()[:12]
         if (out / "key" / f"{name}.json").exists() or not take(out / "key" / f"{name}.claim"):

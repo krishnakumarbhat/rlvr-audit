@@ -23,6 +23,13 @@ def check_faults():
     model, tok = toy.model(), toy.Tok()
     start = {k: v.clone() for k, v in model.state_dict().items()}
     pools = lab.screen(JOB, model, tok, torch.device("cpu"))
+    lab.check_pools(pools)
+    try:
+        lab.check_pools(dict(pools, mid_rate=[0.02] * 8))
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("prompts that are far too hard went unnoticed")
     for cond in lab.FAULTS:
         records = one(cond, model, tok, start, pools)
         assert len(records) == 16 and all(len(r["rewards"]) == 24 for r in records)

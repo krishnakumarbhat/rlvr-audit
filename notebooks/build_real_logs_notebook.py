@@ -24,7 +24,7 @@ Rules, thresholds and the meaning of success are fixed in `PROTOCOL_real_logs.md
 
 HOWTO = """## How to run
 1. Kaggle (GPU T4 x2) or Colab (one T4), internet on. Upload this file only; everything else is downloaded or written by it.
-2. `PILOT = True`, run all: one short clean and one short copied run, never scored. Check the printed time per run.
+2. `PILOT = True`, run all: one short clean and one short copied run, never scored. Check the printed time per run (`worker_*.txt`) and the success rate of the chosen prompts.
 3. `PILOT = False`, run all (on Kaggle: Save & Run All). 30 scored runs + 3 calibration runs.
 4. If the session ends: on Kaggle add the output of the first session as input and run again; on Colab set `NB_WORK` to a Google Drive folder. Finished runs are kept.
 
@@ -73,7 +73,7 @@ assert r.returncode == 0, "Self-test failed: do not start the runs."'''
 
 LAUNCH = '''if not SMOKE and not PILOT:   # results of an earlier Kaggle session
     for f in glob.glob("/kaggle/input/**/real_logs/**/*.json*", recursive=True):
-        to = OUT / f.split("/real_logs/", 1)[1]
+        to = OUT / f.rsplit("/real_logs/", 1)[1]
         if not to.exists():
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(f, to)
@@ -103,6 +103,7 @@ for attempt in range(2):
         if c:
             print((OUT / f"worker_{i}.txt").read_text()[-3000:])
 done = [p for p in (OUT / "key").glob("*.json") if p.stem != "pools"]
+print("".join(x + "\\n" for x in (OUT / "worker_0.txt").read_text().splitlines() if x.startswith("success rate")))
 print(len(done), "of", len(RUNS), "runs finished, each fault checked inside the run")'''
 
 JUDGE = '''import hmac, hashlib

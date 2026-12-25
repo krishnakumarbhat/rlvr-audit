@@ -7,7 +7,7 @@ Until now the faults that rlvr-audit was tested on were mostly simulated. Does i
 
 ## Runs
 - Model Qwen2.5-0.5B-Instruct, own small GRPO loop, G = 8, 16 prompts, 32 steps, at most 64 new tokens, AdamW, learning rate 2e-6. Task `a * b + c`, reward 1 if the final number is right. An own loop is used because copied random numbers and wrongly cut groups are hard to put into a library trainer cleanly.
-- The 16 prompts of a pool are chosen once with the untrained model: success rate near 0.5 (normal) and near 0.1 (hard).
+- The 16 prompts of a pool are chosen once with the untrained model: success rate near 0.5 (normal) and near 0.1 (hard). If the mean of the chosen prompts is not in [0.3, 0.7] and [0.02, 0.3], the notebook stops before any run: with groups that are all right or all wrong no judge can be tested. The task may then be changed here, before any scored run.
 - One log = one training run. The model is trained with the faulty rewards, so the fault acts on the training.
 
 | condition | what is put in |
@@ -60,4 +60,4 @@ One small model, one task, 0/1 rewards, one strength per fault, short runs. A su
 `SMOKE = True` uses a random tiny model and made-up rewards. Its numbers mean nothing.
 
 ## Changes
-None.
+- 25 December 2026, before any real run: the stop for unsuitable prompts was added.
