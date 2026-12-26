@@ -43,7 +43,7 @@ for d in (CODE, OUT / "logs", OUT / "key"):
     d.mkdir(parents=True, exist_ok=True)
 
 SEEDS, CALIBRATION = [1, 2, 3, 4, 5], [101, 102, 103]
-JOB = dict(model="Qwen/Qwen2.5-0.5B-Instruct", G=8, prompts=16, steps=32, window=16, max_new=64, lr=2e-6, micro=16, gen_bs=128, candidates=96, run_s=900)
+JOB = dict(model="Qwen/Qwen2.5-0.5B-Instruct", G=8, prompts=16, steps=32, window=16, max_new=64, lr=2e-6, micro=4, gen_bs=128, candidates=96, run_s=900)
 if SMOKE:
     SEEDS, CALIBRATION = [1, 2], [101]
     JOB.update(smoke=True, prompts=8, max_new=6, lr=1e-4, candidates=12, run_s=1)

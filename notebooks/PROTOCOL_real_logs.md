@@ -1,6 +1,6 @@
 # Protocol: rlvr-audit on real GRPO logs with known faults
 
-Fixed on 25 December 2026, before any real run. Status: **NOT_RUN**. Any later change goes into the change list at the end, with date and reason. Files: `real_grpo_fault_logs.ipynb`, built by `build_real_logs_notebook.py` from `real_logs/`.
+Fixed on 25 December 2026, before any real run. Status: **NOT_RUN** (first pilot stopped, see the change list). Any later change goes into the change list at the end, with date and reason. Files: `real_grpo_fault_logs.ipynb`, built by `build_real_logs_notebook.py` from `real_logs/`.
 
 ## Question
 Until now the faults that rlvr-audit was tested on were mostly simulated. Does it name the right fault when the logs come from real GRPO training, and does it stay silent on clean training?
@@ -61,3 +61,4 @@ One small model, one task, 0/1 rewards, one strength per fault, short runs. A su
 
 ## Changes
 - 25 December 2026, before any real run: the stop for unsuitable prompts was added.
+- 26 December 2026, after a first pilot that produced no log: both pilot runs stopped in the first update because a T4 (15 GB) ran out of memory. The update now goes through the batch in slices of 4 instead of 16 rows (`micro`). The loss is divided by the number of tokens of the whole batch, so the gradient is the same apart from rounding. No seed, limit, fault or judge was changed. Success rate of the chosen prompts in that pilot: 0.32 (normal) and 0.10 (hard), both inside the allowed ranges.
