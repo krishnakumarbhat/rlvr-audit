@@ -18,7 +18,7 @@ from rlvr_audit.signal_surface import (
     sigma_exact_law,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 __all__ = [
     "audit_group",
     "audit_portfolio",

@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 title: "rlvr-audit: Diagnostic CLI for Advantage Collapse in Group-Relative RLVR"
-version: 0.1.0
+version: 0.2.0
 date-released: 2026-09-22
 authors:
   - family-names: Bhat

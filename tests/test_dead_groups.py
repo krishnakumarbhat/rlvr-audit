@@ -35,9 +35,11 @@ def test_independent_rollouts_stay_healthy(p, n_groups):
     assert "DEPENDENCE_DEAD" not in verdicts
 
 
-def test_excess_matches_the_binomial_tail_and_large_logs():
-    half_dead = np.array([[1.0, 1.0], [0.0, 1.0]])  # p = 3/4, D = 10/16
-    assert dead_group_excess(half_dead) == pytest.approx(1 - (6 / 16) ** 2)
+def test_excess_is_the_exact_swap_probability_and_handles_large_logs():
+    # 3 ones and a zero in two groups of 2: one group is always constant, never both.
+    assert dead_group_excess(np.array([[1.0, 1.0], [0.0, 1.0]])) == pytest.approx(1.0)
+    # 8 ones next to 8 zeros: 2 of the C(16, 8) ways to split them.
+    assert dead_group_excess(np.array([[1.0] * 8, [0.0] * 8])) == pytest.approx(2 / 12870)
     assert dead_group_excess(synth_groups(0.5, 20000, 8, seed=1)) > 1e-3
     assert dead_group_excess(synth_dependent_groups(0.5, 20000, 0.5, 8, seed=1)) < 1e-12
 

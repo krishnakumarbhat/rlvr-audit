@@ -70,8 +70,8 @@ def test_t3_nan_without_covariate():
 
 
 def test_classify_endpoints():
-    assert classify_group(0.0, 0.0, float("nan"), 64) == "STARVED"
-    assert classify_group(1.0, 0.0, float("nan"), 64) == "SATURATED"
+    assert classify_group(0.0) == "STARVED"
+    assert classify_group(1.0) == "SATURATED"
 
 
 def test_verifier_all_pass():

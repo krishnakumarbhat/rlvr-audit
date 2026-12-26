@@ -57,7 +57,7 @@ def _read_csv(path: str) -> List[Dict[str, object]]:
                 "prompt_id": row.get("prompt_id", f"row-{len(records)}"),
                 "rewards": rewards,
             }
-            for opt in ("trajectory_hashes", "fire_indicators", "soft_scores", "prompt_hashes"):
+            for opt in ("trajectory_hashes", "fire_indicators", "soft_scores", "prompt_hashes", "check_passed"):
                 if row.get(opt):
                     try:
                         rec[opt] = json.loads(row[opt])

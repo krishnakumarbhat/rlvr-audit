@@ -14,19 +14,22 @@ Statistics:
                             linearly with verifier flip noise eps)
 
 Verdicts: HEALTHY | STARVED | SATURATED | PSEUDO_SIGNAL | DEPENDENCE_DEAD |
-          SOFT_PLATEAU | CROSS_PROMPT_MISGROUP | WINDOW_TAX_HEAVY
+          SOFT_PLATEAU | CROSS_PROMPT_MISGROUP | WINDOW_TAX_HEAVY |
+          INVERTED_SIGNAL
 """
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Optional, cast
+from itertools import zip_longest
+from typing import Dict, List, Optional, Tuple, cast
 
 import numpy as np
 
-from rlvr_audit.signal_surface import DEFAULT_G, degenerate_fraction, sigma_exact_law
+from rlvr_audit.signal_surface import DEFAULT_G, sigma_exact_law
 
 EPS = 1e-9
 DEAD_EXCESS_ALPHA = 1e-3  # tail probability that calls dead groups "too many"
+T3_FLOOR = 0.56  # T3 expected with 20 % flipped rewards, (1 - 2 * 0.2) * 0.93; noisy if the whole interval is below
 
 
 def constant_groups(rewards: np.ndarray) -> np.ndarray:
@@ -38,23 +41,68 @@ def constant_groups(rewards: np.ndarray) -> np.ndarray:
     return rewards.max(axis=1) == rewards.min(axis=1)
 
 
-def dead_group_excess(rewards: np.ndarray) -> float:
-    """P(at least this many constant groups) for independent rollouts.
+def neighbour_excess(counts: List[List[int]], n_const: int, G: int) -> float:
+    """P(at least n_const constant groups) if rollouts could be swapped between two neighbouring groups.
 
-    Independent rollouts with success rate p give a constant group with
-    probability D(p) = p^G + (1-p)^G. A tiny value means that rollouts are
-    copied, or that p changed inside the log.
+    `counts` holds, for each pair of neighbours, how often each value occurs in its 2*G rollouts. The test is exact
+    and assumes only that the policy hardly changes from one group to the next, not that it stays fixed in the log.
     """
+    total, dist = math.comb(2 * G, G), np.array([1.0])
+    for pair in counts:
+        first = sum(math.comb(c, G) for c in pair) / total
+        both = 1.0 if len(pair) == 1 else (2.0 / total if sorted(pair) == [G, G] else 0.0)
+        one = 2.0 * (first - both)
+        dist = np.convolve(dist, [max(0.0, 1.0 - one - both), one, both])
+    return float(min(1.0, dist[n_const:].sum()))
+
+
+def dead_group_excess(rewards: np.ndarray) -> float:
+    """Tail probability of the constant reward groups; tiny when rollouts are copied. 1.0 for a single group."""
     n_groups, G = rewards.shape
-    k = int(constant_groups(rewards).sum())
-    d = degenerate_fraction(min(max(t1_group_mean(rewards), 0.0), 1.0), G)
-    if k == 0 or d >= 1.0:
-        return 1.0
-    if d <= 0.0:
+    even = rewards[: n_groups // 2 * 2]
+    counts = [np.unique(pair, return_counts=True)[1].tolist() for pair in even.reshape(-1, 2 * G)]
+    return neighbour_excess(counts, int(constant_groups(even).sum()) if len(even) else 0, G)
+
+
+def copied_group_excess(hashes: np.ndarray) -> float:
+    """The same test for trajectories: too many groups of G equal texts next to groups with varied texts.
+
+    A trained policy repeats itself, so equal texts alone prove nothing. Texts are compared by their rank inside the
+    group (most frequent, second, ...), because the favourite text may change after every update.
+    """
+    n_groups, G = hashes.shape
+    counts, n_const = [], 0
+    for i in range(0, n_groups // 2 * 2, 2):
+        pair = [sorted(np.unique(row, return_counts=True)[1].tolist(), reverse=True) for row in hashes[i : i + 2]]
+        n_const += sum(len(row) == 1 for row in pair)
+        counts.append([sum(c) for c in zip_longest(*pair, fillvalue=0)])
+    return neighbour_excess(counts, n_const, G)
+
+
+def live_alignment(rewards: np.ndarray, covariate: np.ndarray) -> Tuple[float, float]:
+    """|correlation| inside groups that carry a signal, and its upper 97.5 % limit.
+
+    Groups with equal rewards have no advantage. Counting them as disagreement made mastered prompts look noisy.
+    """
+    live = ~constant_groups(rewards)
+    if not live.any():
+        return float("nan"), 1.0
+    a, z = (x[live] - x[live].mean(axis=1, keepdims=True) for x in (rewards, covariate.astype(float)))
+    scale = math.sqrt(float((a * a).sum() * (z * z).sum()))
+    if scale == 0:  # a check that says the same for the whole group shows nothing about noise
+        return float("nan"), 1.0
+    r = min(abs(float((a * z).sum())) / scale, 1 - EPS)
+    free = int(live.sum()) * (rewards.shape[1] - 1) - 2
+    return r, (math.tanh(math.atanh(r) + 1.96 / math.sqrt(free)) if free > 0 else 1.0)
+
+
+def rewarded_failures(rewards: np.ndarray, check_passed: np.ndarray) -> float:
+    """Lower 97.5 % limit (Wilson) of the share of rollouts that fail a necessary check and are rewarded anyway."""
+    failed = rewards[~check_passed.astype(bool)]
+    if not failed.size:
         return 0.0
-    i = np.arange(k, n_groups + 1)
-    log_n = [math.lgamma(n_groups + 1) - math.lgamma(j + 1) - math.lgamma(n_groups - j + 1) for j in i.tolist()]
-    return min(1.0, float(np.exp(np.array(log_n) + i * math.log(d) + (n_groups - i) * math.log1p(-d)).sum()))
+    n, p, z = failed.size, float(failed.mean()), 1.96
+    return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
 
 
 def grpo_adv(rewards: np.ndarray) -> np.ndarray:
@@ -175,27 +223,25 @@ def t6_detection_tax(
 
 def classify_group(
     t1: float,
-    t2: float,
-    t3: float,
-    n: int,
+    t3_upper: float = 1.0,
     t4_plateau: bool = False,
     t5_integrity: float = 0.0,
     t6_tax: float = 0.0,
-    t2_available: bool = True,
-    t3_available: bool = True,
     dead_excess_p: float = 1.0,
+    rewarded_failure_share: float = 0.0,
 ) -> str:
     """Minimal-sufficient audit verdict; gate order is cheapest-signal-first."""
-    zb = 5.0 / math.sqrt(max(n, 1))  # T3 zero band
     if t5_integrity > 0.5:
         return "CROSS_PROMPT_MISGROUP"
+    if rewarded_failure_share > 0.5:  # before SATURATED: a policy masters an inverted reward quickly
+        return "INVERTED_SIGNAL"
     if t1 < 0.15:
         return "STARVED"
     if t1 > 0.95:
         return "SOFT_PLATEAU" if t4_plateau else "SATURATED"
-    if (t2_available and t2 > 0.35) or dead_excess_p < DEAD_EXCESS_ALPHA:
+    if dead_excess_p < DEAD_EXCESS_ALPHA:
         return "DEPENDENCE_DEAD"
-    if t3_available and not math.isnan(t3) and t3 <= zb:
+    if t3_upper < T3_FLOOR:
         return "SOFT_PLATEAU" if t4_plateau else "PSEUDO_SIGNAL"
     if t6_tax > 0.30:
         return "WINDOW_TAX_HEAVY"
@@ -209,28 +255,30 @@ def audit_group(
     soft_scores: Optional[np.ndarray] = None,
     G: int = DEFAULT_G,
     prompt_hashes: Optional[List[str]] = None,
+    check_passed: Optional[np.ndarray] = None,
 ) -> Dict[str, object]:
     """Audit one (n_groups, G) reward block; returns a JSON-serializable dict."""
     n_groups, _ = rewards.shape
     t1 = t1_group_mean(rewards)
     t2 = t2_dup_hash_rate(rewards, trajectory_hashes)
     t3 = t3_alignment(rewards, fire_covariate)
+    has_covariate = fire_covariate is not None and fire_covariate.shape == rewards.shape
+    t3_live, t3_upper = live_alignment(rewards, cast(np.ndarray, fire_covariate)) if has_covariate else (float("nan"), 1.0)
     t4_plateau, t4_energy = t4_soft_cliff(soft_scores)
     eps_hat = eps_from_t3(t3) if not math.isnan(t3) else float("nan")
     integrity = 0.0
     if prompt_hashes is not None and len(prompt_hashes) == rewards.size:
         integrity = t5_group_integrity_rate(np.array(prompt_hashes).reshape(rewards.shape).tolist())
-    dead_p = dead_group_excess(rewards)
+    dead_p, copied_p = dead_group_excess(rewards), 1.0
+    if trajectory_hashes is not None and len(trajectory_hashes) == rewards.size:
+        copied_p = copied_group_excess(np.array(trajectory_hashes).reshape(rewards.shape))
     verdict = classify_group(
         t1,
-        t2,
-        t3,
-        rewards.size,
+        t3_upper,
         t4_plateau,
         t5_integrity=integrity,
-        # Without hashes T2 only counts equal reward rows, which also happen by chance.
-        t2_available=trajectory_hashes is not None and len(trajectory_hashes) == rewards.size,
-        dead_excess_p=dead_p,
+        dead_excess_p=min(dead_p, copied_p),
+        rewarded_failure_share=rewarded_failures(rewards, check_passed) if check_passed is not None else 0.0,
     )
     sig_obs = float(rewards.std(axis=1).mean())
     k = int(rewards.sum())
@@ -242,11 +290,13 @@ def audit_group(
         "T1_group_mean": round(t1, 6),
         "T2_dup_hash_rate": round(t2, 6),
         "T3_alignment": (round(t3, 6) if not math.isnan(t3) else None),
+        "T3_live_groups": (round(t3_live, 6) if not math.isnan(t3_live) else None),
         "T4_soft_plateau": t4_plateau,
         "T4_plateau_energy": round(t4_energy, 6),
         "eps_hat_from_T3": (round(eps_hat, 6) if not math.isnan(eps_hat) else None),
         "frac_zero_variance_groups": round(float(constant_groups(rewards).mean()), 6),
         "dead_group_excess_p": float(f"{dead_p:.3g}"),
+        "copied_group_excess_p": float(f"{copied_p:.3g}"),
         "T5_mixed_group_rate": round(integrity, 6),
         "sigma_obs": round(sig_obs, 6),
         "sigma_law_at_phat": round(law_at, 6),
@@ -302,6 +352,7 @@ def audit_portfolio(
             ),
             G=G,
             prompt_hashes=cast(Optional[List[str]], rec.get("prompt_hashes")),
+            check_passed=np.asarray(rec["check_passed"]).reshape(-1, G) if "check_passed" in rec else None,
         )
         audit["prompt_id"] = rec.get("prompt_id")
         audits.append(audit)

@@ -40,7 +40,9 @@ Audit your own run by writing one JSON line per prompt:
 Optional fields per line: `trajectory_hashes` (G hashes per group, enables the
 dependence check), `fire_indicators` (policy-side covariate, enables the
 verifier-noise check), `soft_scores` (continuous verifier scores, enables the
-soft-plateau check), `prompt_hashes` (detects cross-prompt mis-grouping).
+soft-plateau check), `prompt_hashes` (detects cross-prompt mis-grouping),
+`check_passed` (0/1 per rollout: a cheap check that every correct answer must
+pass, enables the inverted-verifier check). Write the groups in training order.
 CSV with a `prompt_id,rewards` column layout is accepted too.
 
 ## What the verdicts mean
@@ -50,32 +52,43 @@ CSV with a `prompt_id,rewards` column layout is accepted too.
 | `HEALTHY` | Interior difficulty, independent rollouts, aligned signal — real learning |
 | `STARVED` | Group success fraction ≈ 0 — nothing to learn from (Thm 1, left endpoint) |
 | `SATURATED` | Group success fraction ≈ 1 — recovery re-collapsed (Thm 4, right endpoint) |
-| `PSEUDO_SIGNAL` | Interior-looking variance with no cause alignment — verifier noise masquerade (C18) |
-| `DEPENDENCE_DEAD` | Duplicated/shared rollouts killed variance at healthy difficulty (C19): repeated hashes, or far more zero-variance groups than independent rollouts would give |
+| `PSEUDO_SIGNAL` | Interior-looking variance with weak cause alignment — verifier noise masquerade (C18). The upper 97.5 % limit of the alignment in groups with a signal is below 0.56, the value expected with 20 % wrong rewards |
+| `INVERTED_SIGNAL` | More than half of the rollouts that fail `check_passed` are rewarded |
+| `DEPENDENCE_DEAD` | Duplicated/shared rollouts killed variance at healthy difficulty (C19): far more constant groups than independent rollouts would give |
 | `SOFT_PLATEAU` | Atom-free soft scores hide a cliff (C21) |
 | `CROSS_PROMPT_MISGROUP` | More than half of the groups mix prompts, faking variance (C22); needs `prompt_hashes`, one per rollout |
 | `WINDOW_TAX_HEAVY` | Window-estimator detection tax dominates (C7); only through `classify_group(t6_tax=...)`, never set by `inspect` |
 
-### How dead groups are found without hashes
+### How dead groups are found
 
-Independent rollouts with success rate p give a zero-variance group with
-probability D(p) = p^G + (1-p)^G. The audit counts the zero-variance groups and
-computes the probability of seeing at least that many (`dead_group_excess_p`).
-Below 0.001 the verdict is `DEPENDENCE_DEAD`. A success rate that moved from 0
-to 1 inside one log gives the same picture, so look at the order of the groups
-too.
+Two neighbouring groups of a prompt come from nearly the same policy. If the
+rollouts are independent, they could be swapped between the two groups. The
+audit computes exactly how many constant groups such swaps would give and
+compares that with the log: for the rewards (`dead_group_excess_p`) and, with
+`trajectory_hashes`, for the texts (`copied_group_excess_p`). Below 0.001 the
+verdict is `DEPENDENCE_DEAD`. One group alone gives no answer.
 
-On simulated logs (p = 0.5, G = 8, 1,000 logs per row):
+Up to 0.1.1 the audit assumed one fixed success rate per log and called any
+repeated text a duplicate. Both are wrong for a policy that learns: on real
+GRPO logs that version raised an alarm on 10 of 10 clean runs. On those same
+logs 0.2.0 raises none and names all 20 faulty runs, but it was built with them,
+so that is no proof. A test on new runs is under way.
 
-| Rollouts copied in | Groups per prompt | Flagged, 0.1.0 | Flagged, 0.1.1 |
+On simulated logs (p = 0.5, G = 8, 1,000 logs per row, rewards only):
+
+| Rollouts copied in | Groups per prompt | Flagged, 0.1.1 | Flagged, 0.2.0 |
 |---|---:|---:|---:|
-| 60 % of the groups | 4 | 0 % | 51 % |
-| 60 % of the groups | 16 | 0 % | 99.7 % |
-| all groups | 4 | 0 % | 87 % |
-| all groups | 16 | 0 % | 99.8 % |
+| 60 % of the groups | 4 | 51 % | 40 % |
+| 60 % of the groups | 16 | 99.7 % | 97 % |
+| all groups | 4 | 87 % | 74 % |
+| all groups | 16 | 99.8 % | 99 % |
 
-Independent rollouts (p from 0.3 to 0.9, 1 to 64 groups) were never flagged in
-24,000 logs. With four groups or fewer, a missing flag proves little.
+So 0.2.0 finds a little less in return for fewer false alarms. Independent
+rollouts (p from 0.3 to 0.9, 1 to 64 groups) were flagged once in 20,000 logs.
+With four groups or fewer, a missing flag proves little.
+
+Changed for callers: `classify_group` no longer takes the duplicate rate and
+the number of rollouts.
 
 Rewards must lie in [0, 1], and the number of rewards per prompt must be a
 multiple of the group size (`--G`, default 8).
